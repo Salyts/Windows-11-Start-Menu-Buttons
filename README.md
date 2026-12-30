@@ -133,7 +133,6 @@ Add multiple Action entries in the Windhawk UI (click **Add new item**). Command
 
 ---
 
-#
 
 ## Optional native All applications preset
 
@@ -162,7 +161,7 @@ The mod compiles using Windhawk 1.7.3's x86-64 compiler. Run `powershell -NoProf
 
 Live desktop testing of the latest settings and search UI, screenshots, other Windows builds, DPI and accessibility compatibility are still pending; this is a draft contribution.
 
-## Credits
+### Credits
 * **[Salyts](https://github.com/Salyts) —** Author of Windows 11 Start Menu Buttons.
 * **[SharkIT-sys](https://github.com/SharkIT-sys) —** Improved code and support for button images.
 - Grant Rogers — optional native application launcher contribution.
