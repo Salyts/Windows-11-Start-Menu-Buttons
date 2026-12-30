@@ -133,9 +133,39 @@ Add multiple Action entries in the Windhawk UI (click **Add new item**). Command
 
 ---
 
-### Credits
+#
+
+## Optional native All applications preset
+
+Choose **All applications (native)** in the mod's Buttons → Preset field. The existing start menu and all other presets remain unchanged.
+
+- Native, scrollable Windows XAML flyout with installed application icons loaded on demand.
+- Automatic folders for related applications, with separate secondary shortcuts and exact duplicate-target filtering.
+- Search across visible applications; search is case-insensitive. Down moves to the results and Enter from a non-empty search launches the first result.
+- Height and width, icon visibility, flat mode, duplicate visibility, secondary shortcut handling, exclusions, and custom folders are configurable in the mod settings.
+
+### Custom folder rules
+
+Under **Custom application folders**, specify a folder name and semicolon-separated matching rules. A plain name matches exactly; `*` and `?` are wildcards. `id:` matches the shell parsing identifier; `group:` matches a built-in category. The first matching custom folder wins. Exclusions take precedence, and custom folders can override the automatic category. Examples:
+
+| Folder | Matches |
+| --- | --- |
+| Productivity | `group:Microsoft Office` |
+| Browsers | `Microsoft Edge;Google Chrome;Firefox*` |
+| Developer tools | `group:Development tools;GitHub Desktop` |
+
+Exclusions and secondary shortcut hiding affect only this flyout. They never uninstall or delete applications. Automatic grouping uses English names and a few shell IDs; custom patterns can be used on other locales.
+
+### Test status
+
+The mod compiles using Windhawk 1.7.3's x86-64 compiler. Run `powershell -NoProfile -ExecutionPolicy Bypass -File tests/Test-NativeMenu.ps1` to exercise 25 model assertions covering grouping, custom matching, exclusions, duplicate targets, unique row labels, search, and empty results. The script extracts the actual model functions from the source and uses a synthetic data set.
+
+Live desktop testing of the latest settings and search UI, screenshots, other Windows builds, DPI and accessibility compatibility are still pending; this is a draft contribution.
+
+## Credits
 * **[Salyts](https://github.com/Salyts) —** Author of Windows 11 Start Menu Buttons.
 * **[SharkIT-sys](https://github.com/SharkIT-sys) —** Improved code and support for button images.
+- Grant Rogers — optional native application launcher contribution.
 
 ### Report a Bug
 If you encounter any issues or have a feature suggestion, please open a report on the project's GitHub page:
