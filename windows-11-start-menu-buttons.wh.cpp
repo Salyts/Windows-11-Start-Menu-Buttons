@@ -3,7 +3,7 @@
 // @name                Windows 11 Start Menu Buttons
 // @description         Customizable buttons for the Windows 11 Start menu.
 // @description:ru-RU   Настраиваемые кнопки для меню «Пуск» Windows 11.
-// @version             2.2
+// @version             2.3
 // @author              Salyts
 // @license             MIT
 // @github              https://github.com/Salyts
@@ -15,7 +15,9 @@
 
 // ==WindhawkModReadme==
 /*
-# Windows 11 Start Menu Buttons 2.2
+# Windows 11 Start Menu Buttons 2.3
+
+Adds an optional All applications (native) preset. It opens a native searchable application list with application icons, automatic and custom folders, and optional shortcut filtering. The application menu settings control its size, appearance and grouping. No Start menu shortcuts are modified or removed. Original Windows 11 Start Menu Buttons by Salyts (MIT); native launcher contribution by Grant Rogers.
 
 Replace the Windows 11 Start menu's bottom bar with fully customizable buttons!
 
@@ -208,6 +210,51 @@ If you encounter any issues or have a feature suggestion, please open a report o
   $name: Container right margin (px)
   $description: Right margin of the custom button container. Negative values let it overlap the default padding.
 
+- native_height_percent: 86
+  $name: Application menu height (% of monitor)
+  $description: Between 30 and 95 percent of the available monitor height.
+
+- native_width: 310
+  $name: Application menu width (px)
+  $description: Between 240 and 600 logical pixels.
+
+- native_hide_app_icons: false
+  $name: Hide application icons
+
+- native_hide_folder_icons: false
+  $name: Hide folder icons
+
+- native_flat_list: false
+  $name: Disable automatic grouping
+  $description: Show a flat list unless a custom folder rule matches.
+
+- native_keep_duplicates: false
+  $name: Keep duplicate launch targets
+  $description: By default identical application launch targets are shown only once.
+
+- native_secondary_mode: group
+  $name: Secondary shortcuts
+  $options:
+    - group: Group in Other shortcuts
+    - inline: Show alongside applications
+    - hide: Hide from the application menu
+
+- native_search_disabled: false
+  $name: Hide application search field
+
+- native_excluded_patterns: ""
+  $name: Excluded shortcuts
+  $description: "Semicolon-separated names or wildcard patterns, e.g. Dell SupportAssist;*documentation*. Use id: to match a shell ID."
+
+- native_custom_groups:
+    - - Name: ""
+        $name: Folder name
+      - Matches: ""
+        $name: Matching rules
+        $description: "Semicolon-separated names or wildcard patterns. Use id: for shell IDs or group:Microsoft Office to rename an automatic folder. First matching folder wins."
+  $name: Custom application folders
+  $description: Add a folder and enter matching rules to override default grouping.
+
 - buttons:
     - - Preset: menu_shutdown
         $name: Preset
@@ -230,6 +277,7 @@ If you encounter any issues or have a feature suggestion, please open a report o
           - hibernate: Hibernate
           - lock: Lock
           - menu_shutdown: Power Menu
+          - native_apps: All applications (native)
       - Name: ""
         $name: Name
         $description: "Tooltip shown on hover. Leave empty on preset buttons to use the preset default."
@@ -311,6 +359,8 @@ If you encounter any issues or have a feature suggestion, please open a report o
 #include <shlwapi.h>
 #include <shcore.h>
 #include <unordered_map>
+#include <memory>
+
 
 #undef GetCurrentTime
 
@@ -322,6 +372,7 @@ If you encounter any issues or have a feature suggestion, please open a report o
 #include <winrt/Windows.UI.Core.h>
 #include <winrt/Windows.UI.Input.h>
 #include <winrt/Windows.UI.Xaml.h>
+#include <winrt/Windows.UI.Xaml.Markup.h>
 #include <winrt/Windows.UI.Xaml.Controls.h>
 #include <winrt/Windows.UI.Xaml.Controls.Primitives.h>
 #include <winrt/Windows.UI.Xaml.Input.h>
@@ -864,6 +915,7 @@ static const PresetDef kPresets[] = {
     { L"sleep",           L"Sleep",           L"Спящий режим",      L"\uE708", L"__preset:sleep"           },
     { L"hibernate",       L"Hibernate",       L"Гибернация",        L"\uE823", L"__preset:hibernate"       },
     { L"lock",            L"Lock",            L"Блокировка",        L"\uE72E", L"__preset:lock"            },
+    { L"native_apps",     L"All applications", L"All applications", L"\uE71D", L"native:all-apps" },
     { L"menu_shutdown",   L"Power",           L"Выключение",        L"\uE7E8", nullptr                     },
 };
 static constexpr int kPresetCount = static_cast<int>(std::size(kPresets));
@@ -1536,6 +1588,462 @@ static wux::FrameworkElement FindByName(wux::DependencyObject root,
     return nullptr;
 }
 
+
+struct NativeAppEntry {
+    std::wstring name;
+    std::wstring parsing;
+    winrt::com_ptr<IShellItem> item;
+};
+
+static std::vector<NativeAppEntry> EnumerateNativeApps() {
+    std::vector<NativeAppEntry> result;
+    winrt::com_ptr<IShellItem> folder;
+    if (FAILED(SHGetKnownFolderItem(FOLDERID_AppsFolder, KF_FLAG_DEFAULT,
+                                    nullptr, IID_PPV_ARGS(folder.put()))))
+        return result;
+    winrt::com_ptr<IEnumShellItems> enumerator;
+    if (FAILED(folder->BindToHandler(nullptr, BHID_EnumItems,
+                                     IID_PPV_ARGS(enumerator.put()))))
+        return result;
+    while (true) {
+        winrt::com_ptr<IShellItem> item;
+        ULONG fetched = 0;
+        if (enumerator->Next(1, item.put(), &fetched) != S_OK || fetched != 1)
+            break;
+        PWSTR display = nullptr, parsing = nullptr;
+        HRESULT hr1 = item->GetDisplayName(SIGDN_NORMALDISPLAY, &display);
+        HRESULT hr2 = item->GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING, &parsing);
+        if (SUCCEEDED(hr1) && SUCCEEDED(hr2) && display && *display && parsing && *parsing)
+            result.push_back({display, parsing, item});
+        CoTaskMemFree(display);
+        CoTaskMemFree(parsing);
+    }
+    std::sort(result.begin(), result.end(), [](const auto& a, const auto& b) {
+        int order = CompareStringOrdinal(a.name.c_str(), -1, b.name.c_str(), -1, TRUE);
+        return order == CSTR_LESS_THAN ||
+            (order == CSTR_EQUAL && a.parsing < b.parsing);
+    });
+    return result;
+}
+
+static wuxmi::BitmapSource NativeAppIcon(const NativeAppEntry& app) {
+    PIDLIST_ABSOLUTE pidl = nullptr;
+    if (FAILED(SHGetIDListFromObject(app.item.get(), &pidl)) || !pidl) {
+        if (FAILED(SHParseDisplayName(app.parsing.c_str(), nullptr, &pidl, 0, nullptr)))
+            return nullptr;
+    }
+    SHFILEINFOW info{};
+    auto ok = SHGetFileInfoW(reinterpret_cast<LPCWSTR>(pidl), 0, &info,
+                            sizeof(info), SHGFI_PIDL | SHGFI_ICON | SHGFI_LARGEICON);
+    CoTaskMemFree(pidl);
+    if (!ok || !info.hIcon) return nullptr;
+    auto bitmap = CreateBitmapSourceFromIcon(info.hIcon);
+    DestroyIcon(info.hIcon);
+    return bitmap;
+}
+
+static void LaunchNativeApp(const std::wstring& parsing) {
+    PIDLIST_ABSOLUTE pidl = nullptr;
+    if (SUCCEEDED(SHParseDisplayName(parsing.c_str(), nullptr, &pidl, 0, nullptr))) {
+        SHELLEXECUTEINFOW sei{sizeof(sei)};
+        sei.fMask = SEE_MASK_IDLIST;
+        sei.lpVerb = L"open";
+        sei.lpIDList = pidl;
+        sei.nShow = SW_SHOWNORMAL;
+        BOOL launched = ShellExecuteExW(&sei);
+        CoTaskMemFree(pidl);
+        if (launched) return;
+    }
+    std::wstring arg = L"\"" + parsing + L"\"";
+    ShellExecuteW(nullptr, L"open", L"explorer.exe", arg.c_str(), nullptr, SW_SHOWNORMAL);
+}
+
+enum class NativeRowKind { App, Group, Back, Empty };
+struct NativeMenuRow {
+    NativeRowKind kind;
+    std::wstring label;
+    size_t appIndex = 0;
+    std::wstring group;
+};
+
+static std::wstring NativeAppGroup(const NativeAppEntry& app) {
+    auto n = ToLower(Trim(app.name));
+    auto path = ToLower(app.parsing);
+    auto is = [&](std::initializer_list<const wchar_t*> names) {
+        for (auto name : names) if (n == name) return true;
+        return false;
+    };
+    auto starts = [&](const wchar_t* prefix) { return n.starts_with(prefix); };
+    auto has = [&](const wchar_t* fragment) { return n.find(fragment) != std::wstring::npos; };
+    // Keep secondary shortcuts reachable but out of the main application list.
+    if (starts(L"uninstall ") || starts(L"add a new ") || starts(L"check for ") ||
+        starts(L"documentation") || starts(L"sample ") || starts(L"tools for ") ||
+        starts(L"install additional tools") || starts(L"git faq") ||
+        has(L"release notes") || has(L"documentation") || has(L"manuals") ||
+        has(L"module docs") || has(L" on the web") || has(L"website") ||
+        has(L"web site") || has(L" (x86)") || has(L" (wow)") ||
+        starts(L"x64_x86 ") || starts(L"x86_x64 ") || starts(L"x86 native tools") ||
+        is({L"7-zip help", L"command line references", L"readme", L"news.txt - what is new, what has changed",
+            L"vlc media player skinned", L"vlc media player - reset preferences and cache files",
+            L"openvpn howto", L"openvpn manual page", L"openvpn wiki", L"openvpn support",
+            L"openvpn windows notes", L"openvpn sample configuration files",
+            L"steam support center", L"skype for business recording manager",
+            L"sticky notes (new)", L"to do", L"windows media player legacy"}))
+        return L"Other shortcuts";
+    if (path.find(L"microsoft.office.") != std::wstring::npos ||
+        path.find(L"m365companions") != std::wstring::npos ||
+        is({L"access", L"excel", L"word", L"powerpoint", L"outlook", L"outlook (classic)",
+            L"onenote", L"office language preferences", L"microsoft 365", L"microsoft to do",
+            L"microsoft teams", L"onedrive", L"calendar", L"people", L"skype for business"}))
+        return L"Microsoft Office";
+    if (starts(L"dell ") || starts(L"intel") || starts(L"nvidia ") || starts(L"thunderbolt"))
+        return L"Dell & hardware";
+    if (starts(L"microvellum") || starts(L"v26x64 user profile manager"))
+        return L"Microvellum";
+    if (starts(L"openvpn ")) return L"OpenVPN";
+    if (starts(L"git ") || starts(L"python ") || starts(L"idle (python") ||
+        starts(L"node.js") || starts(L"visual studio") || starts(L"developer command prompt") ||
+        starts(L"developer powershell") || starts(L"x64 native tools") ||
+        starts(L"windows software development kit") || starts(L"windows app cert kit") ||
+        starts(L"application verifier") || starts(L"autohotkey ") ||
+        is({L"dev home (preview)", L"debuggable package manager", L"wsl", L"wsl settings"}))
+        return L"Development tools";
+    if (starts(L"windows powershell") || is({L"powershell", L"terminal", L"command prompt"}))
+        return L"Terminals & PowerShell";
+    if (starts(L"odbc data sources") || is({L"component services", L"computer management",
+            L"defragment and optimise drives", L"disk cleanup", L"event viewer", L"iscsi initiator",
+            L"local security policy", L"performance monitor", L"recovery drive", L"registry editor",
+            L"resource monitor", L"services", L"steps recorder", L"system configuration",
+            L"system information", L"task manager", L"task scheduler", L"windows tools",
+            L"windows memory diagnostic", L"windows defender firewall with advanced security",
+            L"windows back up", L"run"}))
+        return L"Windows administration";
+    if (is({L"magnifier", L"narrator", L"on-screen keyboard", L"voice access", L"live captions"}))
+        return L"Accessibility";
+    return L"";
+}
+
+struct NativeGroupRule {
+    std::wstring name;
+    std::wstring patterns;
+};
+struct NativeMenuOptions {
+    int height = 86, width = 310;
+    bool hideApps = false, hideFolders = false, flat = false, keepDuplicates = false, noSearch = false;
+    std::wstring secondary = L"group", excluded;
+    std::vector<NativeGroupRule> customGroups;
+};
+static std::wstring NativeReadSetting(const wchar_t* key) {
+    PCWSTR value = Wh_GetStringSetting(key);
+    std::wstring result = value ? value : L"";
+    SafeFreeString(value);
+    return Trim(result);
+}
+static NativeMenuOptions NativeReadOptions() {
+    NativeMenuOptions o;
+    int h = Wh_GetIntSetting(L"native_height_percent"), w = Wh_GetIntSetting(L"native_width");
+    if (h) o.height = std::clamp(h, 30, 95);
+    if (w) o.width = std::clamp(w, 240, 600);
+    o.hideApps = Wh_GetIntSetting(L"native_hide_app_icons") != 0;
+    o.hideFolders = Wh_GetIntSetting(L"native_hide_folder_icons") != 0;
+    o.flat = Wh_GetIntSetting(L"native_flat_list") != 0;
+    o.keepDuplicates = Wh_GetIntSetting(L"native_keep_duplicates") != 0;
+    o.noSearch = Wh_GetIntSetting(L"native_search_disabled") != 0;
+    auto secondary = ToLower(NativeReadSetting(L"native_secondary_mode"));
+    if (secondary == L"inline" || secondary == L"hide") o.secondary = secondary;
+    o.excluded = NativeReadSetting(L"native_excluded_patterns");
+    for (int i = 0; i < 128; ++i) {
+        auto base = L"native_custom_groups[" + std::to_wstring(i) + L"]";
+        auto name = NativeReadSetting((base + L".Name").c_str());
+        auto patterns = NativeReadSetting((base + L".Matches").c_str());
+        if (name.empty() && patterns.empty()) break;
+        if (!name.empty() && !patterns.empty()) o.customGroups.push_back({name, patterns});
+    }
+    return o;
+}
+static bool NativePatternMatches(const NativeAppEntry& app, const std::wstring& group,
+                                 const std::wstring& patterns) {
+    size_t start = 0;
+    while (start <= patterns.size()) {
+        auto end = patterns.find(L';', start);
+        auto pattern = Trim(patterns.substr(start, end == std::wstring::npos ? end : end-start));
+        if (!pattern.empty()) {
+            auto target = Trim(app.name);
+            if (StartsWithCI(pattern, L"id:")) { target = app.parsing; pattern = Trim(pattern.substr(3)); }
+            else if (StartsWithCI(pattern, L"group:")) { target = group; pattern = Trim(pattern.substr(6)); }
+            if (!pattern.empty() && !target.empty() &&
+                (pattern.find_first_of(L"*?") == std::wstring::npos
+                  ? ToLower(target) == ToLower(pattern)
+                  : PathMatchSpecW(target.c_str(), pattern.c_str())))
+                return true;
+        }
+        if (end == std::wstring::npos) break;
+        start = end + 1;
+    }
+    return false;
+}
+struct NativeMenuState {
+    NativeMenuOptions options;
+    std::vector<NativeAppEntry> apps;
+    std::vector<NativeMenuRow> rows;
+    std::unordered_map<std::wstring, std::vector<size_t>> groups;
+    std::vector<size_t> standalone, visible;
+    std::wstring currentGroup, query;
+};
+static void BuildNativeMenu(NativeMenuState& state) {
+    std::unordered_map<std::wstring, bool> seen;
+    for (size_t i = 0; i < state.apps.size(); ++i) {
+        auto& app = state.apps[i];
+        if (!state.options.keepDuplicates && !seen.emplace(ToLower(app.parsing), true).second) continue;
+        auto automatic = NativeAppGroup(app);
+        if (NativePatternMatches(app, automatic, state.options.excluded)) continue;
+        std::wstring group;
+        bool custom = false;
+        for (const auto& rule : state.options.customGroups) {
+            if (NativePatternMatches(app, automatic, rule.patterns)) { group = rule.name; custom = true; break; }
+        }
+        if (!custom) {
+            if (automatic == L"Other shortcuts") {
+                if (state.options.secondary == L"hide") continue;
+                if (state.options.secondary == L"group" && !state.options.flat) group = automatic;
+            } else if (!state.options.flat) group = automatic;
+        }
+        state.visible.push_back(i);
+        if (group.empty()) state.standalone.push_back(i);
+        else state.groups[group].push_back(i);
+    }
+}
+static std::vector<NativeMenuRow> NativeRows(const NativeMenuState& state) {
+    std::vector<NativeMenuRow> rows;
+    auto addApp = [&](size_t i) { rows.push_back({NativeRowKind::App, Trim(state.apps[i].name), i, {}}); };
+    auto query = ToLower(Trim(state.query));
+    if (!query.empty()) {
+        // Search all visible apps irrespective of the currently open folder.
+        for (auto i : state.visible)
+            if (ToLower(state.apps[i].name).find(query) != std::wstring::npos) addApp(i);
+        if (rows.empty()) rows.push_back({NativeRowKind::Empty, L"No matching applications", 0, {}});
+    } else if (state.currentGroup.empty()) {
+        for (auto i : state.standalone) addApp(i);
+        for (const auto& [name, indices] : state.groups)
+            if (!indices.empty()) rows.push_back({NativeRowKind::Group, name, 0, name});
+        std::sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) {
+            if (a.group == L"Other shortcuts" || b.group == L"Other shortcuts")
+                return a.group != L"Other shortcuts" && b.group == L"Other shortcuts";
+            return CompareStringOrdinal(a.label.c_str(), -1, b.label.c_str(), -1, TRUE) == CSTR_LESS_THAN;
+        });
+        if (rows.empty()) rows.push_back({NativeRowKind::Empty, L"No applications to display", 0, {}});
+    } else {
+        rows.push_back({NativeRowKind::Back, state.currentGroup, 0, {}});
+        auto it = state.groups.find(state.currentGroup);
+        if (it != state.groups.end()) for (auto i : it->second) addApp(i);
+    }
+    // Reserve every visible label so even a literal name ending in "(2)" is unique.
+    std::unordered_map<std::wstring, bool> reserved, used;
+    for (auto& row : rows) reserved[ToLower(row.label)] = true;
+    for (auto& row : rows) {
+        auto original = row.label;
+        if (used.emplace(ToLower(row.label), true).second) continue;
+        unsigned n = 2;
+        do { row.label = original + L" (" + std::to_wstring(n++) + L")"; }
+        while (reserved.count(ToLower(row.label)) || used.count(ToLower(row.label)));
+        used[ToLower(row.label)] = true;
+    }
+    return rows;
+}
+static void RenderNativeMenu(wuxc::ListView const& list, NativeMenuState& state, std::wstring group) {
+    list.Items().Clear();
+    state.currentGroup = std::move(group);
+    state.rows = NativeRows(state);
+    for (const auto& row : state.rows) list.Items().Append(winrt::box_value(winrt::hstring(row.label)));
+    if (list.Items().Size()) list.ScrollIntoView(list.Items().GetAt(0));
+}
+static void ShowNativeApplications(wuxc::Button const& anchor) {
+    try {
+        auto state = std::make_shared<NativeMenuState>(); state->options = NativeReadOptions(); state->apps = EnumerateNativeApps(); BuildNativeMenu(*state);
+        wuxc::Flyout flyout;
+        flyout.Placement(wuxc::Primitives::FlyoutPlacementMode::Top);
+        wuxc::ListView list;
+        list.Width(state->options.width);
+        POINT cursor{};
+        GetCursorPos(&cursor);
+        MONITORINFO monitor{sizeof(monitor)};
+        double maxHeight = 700.0;
+        double scale = anchor.XamlRoot() ? anchor.XamlRoot().RasterizationScale() : 1.0;
+        if (scale <= 0.0) scale = 1.0;
+        if (GetMonitorInfoW(MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST), &monitor)) {
+            double workHeight = (monitor.rcWork.bottom - monitor.rcWork.top) / scale;
+            maxHeight = std::clamp(workHeight * state->options.height / 100.0, 240.0, 1500.0);
+        }
+        flyout.ShouldConstrainToRootBounds(false);
+        auto presenterStyle = winrt::Windows::UI::Xaml::Markup::XamlReader::Load(LR"XAML(<Style xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="FlyoutPresenter"/>)XAML").as<wux::Style>();
+        wux::Setter maxSetter;
+        maxSetter.Property(wux::FrameworkElement::MaxHeightProperty());
+        maxSetter.Value(winrt::box_value(maxHeight + 24.0));
+        presenterStyle.Setters().Append(maxSetter);
+        flyout.FlyoutPresenterStyle(presenterStyle);
+        list.Height(std::max(180.0, maxHeight - (state->options.noSearch ? 0.0 : 46.0)));
+        list.MaxHeight(maxHeight);
+
+        list.SelectionMode(wuxc::ListViewSelectionMode::Single);
+        list.IsItemClickEnabled(true);
+        list.IsTabStop(true);
+        wuxc::ScrollViewer::SetVerticalScrollMode(list, wuxc::ScrollMode::Enabled);
+        wuxc::ScrollViewer::SetVerticalScrollBarVisibility(list, wuxc::ScrollBarVisibility::Auto);
+        wuxc::ScrollViewer::SetHorizontalScrollMode(list, wuxc::ScrollMode::Disabled);
+        wuxc::ScrollViewer::SetHorizontalScrollBarVisibility(list, wuxc::ScrollBarVisibility::Disabled);
+
+        auto templateObject = winrt::Windows::UI::Xaml::Markup::XamlReader::Load(
+            LR"XAML(<DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+                <Grid x:Name="AppRow" ColumnSpacing="10" MinHeight="32" VerticalAlignment="Center">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="20"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="16"/>
+                    </Grid.ColumnDefinitions>
+                    <Grid x:Name="IconSlot" Width="20" Height="20">
+                        <FontIcon x:Name="FallbackIcon" Glyph="&#xE71D;" FontFamily="Segoe Fluent Icons" FontSize="16"/>
+                        <Image x:Name="AppIcon" Width="20" Height="20" Stretch="Uniform"/>
+                    </Grid>
+                    <TextBlock Grid.Column="1" Text="{Binding}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                    <FontIcon Grid.Column="2" x:Name="GroupChevron" Glyph="&#xE76C;" FontFamily="Segoe Fluent Icons" FontSize="12" Visibility="Collapsed"/>
+                </Grid>
+            </DataTemplate>)XAML");
+        list.ItemTemplate(templateObject.as<wux::DataTemplate>());
+        auto iconCache = std::make_shared<std::unordered_map<std::wstring, wuxmi::BitmapSource>>();
+        auto loadIcon = [state, iconCache](wuxc::ListViewBase const&,
+                                           wuxc::ContainerContentChangingEventArgs const& args) {
+            try {
+                if (args.InRecycleQueue()) return;
+                auto idx = args.ItemIndex();
+                if (idx < 0 || static_cast<size_t>(idx) >= state->rows.size()) return;
+                auto row = state->rows[idx];
+                if (winrt::unbox_value_or<winrt::hstring>(args.Item(), L"") != row.label) return;
+                auto root = args.ItemContainer().ContentTemplateRoot().try_as<wux::FrameworkElement>();
+                if (!root) return;
+                auto image = root.FindName(L"AppIcon").try_as<wuxc::Image>();
+                auto fallback = root.FindName(L"FallbackIcon").try_as<wuxc::FontIcon>();
+                auto chevron = root.FindName(L"GroupChevron").try_as<wuxc::FontIcon>();
+                if (!image) image = FindByName(root, L"AppIcon").try_as<wuxc::Image>();
+                if (!fallback) fallback = FindByName(root, L"FallbackIcon").try_as<wuxc::FontIcon>();
+                if (!chevron) chevron = FindByName(root, L"GroupChevron").try_as<wuxc::FontIcon>();
+                if (!image || !fallback || !chevron) return;
+                auto grid = root.try_as<wuxc::Grid>();
+                auto slot = root.FindName(L"IconSlot").try_as<wux::FrameworkElement>();
+                bool hideIcon = row.kind == NativeRowKind::Empty ||
+                    (row.kind == NativeRowKind::App ? state->options.hideApps :
+                     row.kind == NativeRowKind::Group && state->options.hideFolders);
+                if (grid) {
+                    grid.Width(std::max(200, state->options.width - 32));
+                    grid.ColumnDefinitions().GetAt(0).Width({hideIcon ? 0.0 : 20.0, wux::GridUnitType::Pixel});
+                }
+                if (slot) slot.Visibility(hideIcon ? wux::Visibility::Collapsed : wux::Visibility::Visible);
+                if (row.kind == NativeRowKind::Empty) { chevron.Visibility(wux::Visibility::Collapsed); return; }
+                chevron.Visibility(row.kind == NativeRowKind::Group ? wux::Visibility::Visible : wux::Visibility::Collapsed);
+                if (row.kind != NativeRowKind::App) {
+                    image.Source(nullptr);
+                    image.Visibility(wux::Visibility::Collapsed);
+                    fallback.Glyph(row.kind == NativeRowKind::Back ? L"\xE72B" : L"\xE8B7");
+                    fallback.Visibility(wux::Visibility::Visible);
+                    return;
+                }
+                if (hideIcon) { image.Source(nullptr); return; }
+                fallback.Glyph(L"\xE71D");
+                const auto& app = state->apps[row.appIndex];
+                auto found = iconCache->find(app.parsing);
+                if (found == iconCache->end()) found = iconCache->emplace(app.parsing, NativeAppIcon(app)).first;
+                image.Source(found->second);
+                image.Visibility(found->second ? wux::Visibility::Visible : wux::Visibility::Collapsed);
+                fallback.Visibility(found->second ? wux::Visibility::Collapsed : wux::Visibility::Visible);
+            } catch (...) { Wh_Log(L"Native application icon could not be loaded"); }
+        };
+        list.ContainerContentChanging([loadIcon](wuxc::ListViewBase const& sender,
+                                                  wuxc::ContainerContentChangingEventArgs const& args) {
+            if (args.InRecycleQueue()) return;
+            if (args.Phase() == 0) args.RegisterUpdateCallback(1, loadIcon);
+            else loadIcon(sender, args);
+        });
+
+        auto weakFlyout = winrt::make_weak(flyout);
+        auto activate = [state, weakFlyout](wuxc::ListView const& list, uint32_t idx) {
+            try {
+                if (idx >= state->rows.size()) return;
+                auto row = state->rows[idx];
+                if (row.kind == NativeRowKind::Empty) return;
+                if (row.kind == NativeRowKind::Group) {
+                    RenderNativeMenu(list, *state, row.group);
+                    return;
+                }
+                if (row.kind == NativeRowKind::Back) {
+                    auto previous = state->currentGroup;
+                    RenderNativeMenu(list, *state, L"");
+                    for (uint32_t i = 0; i < state->rows.size(); ++i) {
+                        if (state->rows[i].group == previous) {
+                            list.ScrollIntoView(list.Items().GetAt(i));
+                            list.SelectedIndex(i);
+                            break;
+                        }
+                    }
+                    return;
+                }
+                auto parsing = state->apps[row.appIndex].parsing;
+                if (auto openFlyout = weakFlyout.get()) openFlyout.Hide();
+                LaunchNativeApp(parsing);
+            } catch (...) { Wh_Log(L"Native application navigation or launch failed"); }
+        };
+        list.ItemClick([activate](auto const& sender, wuxc::ItemClickEventArgs const& args) {
+            try {
+                auto list = sender.template as<wuxc::ListView>();
+                uint32_t idx = 0;
+                if (list.Items().IndexOf(args.ClickedItem(), idx)) activate(list, idx);
+            } catch (...) {}
+        });
+        RenderNativeMenu(list, *state, L"");
+
+        wuxc::StackPanel panel;
+        panel.Width(state->options.width);
+        if (!state->options.noSearch) {
+            wuxc::TextBox search;
+            search.PlaceholderText(L"Search applications");
+            search.Margin({0, 0, 0, 8});
+            search.IsSpellCheckEnabled(false);
+            auto weakList = winrt::make_weak(list);
+            search.TextChanged([state, weakList](auto const& sender, auto const&) {
+                try {
+                    auto list = weakList.get();
+                    if (!list) return;
+                    state->query = sender.template as<wuxc::TextBox>().Text().c_str();
+                    RenderNativeMenu(list, *state, state->currentGroup);
+                } catch (...) {}
+            });
+            search.KeyDown([state, weakList, activate](auto const& sender, wux::Input::KeyRoutedEventArgs const& args) {
+                try {
+                    auto list = weakList.get();
+                    if (!list) return;
+                    using Key = winrt::Windows::System::VirtualKey;
+                    if (args.Key() == Key::Down && list.Items().Size()) {
+                        list.SelectedIndex(0);
+                        list.Focus(wux::FocusState::Keyboard);
+                        args.Handled(true);
+                    } else if (args.Key() == Key::Enter && !Trim(state->query).empty()) {
+                        activate(list, 0);
+                        args.Handled(true);
+                    } else if (args.Key() == Key::Escape && !state->query.empty()) {
+                        sender.template as<wuxc::TextBox>().Text(L"");
+                        args.Handled(true);
+                    }
+                } catch (...) {}
+            });
+            panel.Children().Append(search);
+        }
+        panel.Children().Append(list);
+        flyout.Content(panel);
+        flyout.ShowAt(anchor);
+    } catch (...) {
+        Wh_Log(L"Native applications flyout failed; opening AppsFolder instead");
+        ShellExecuteW(nullptr, L"open", L"explorer.exe", L"shell:AppsFolder", nullptr, SW_SHOWNORMAL);
+    }
+}
+
 static void AddSubMenuItems(wuxc::MenuFlyoutSubItem parentItem,
                             const std::vector<ActionItem>& items,
                             bool invertIcons);
@@ -1727,7 +2235,10 @@ static void InjectButtons(wuxc::Panel parentPanel,
             btn.Content(MakeButtonIcon(def.icon.empty() ? std::wstring(FALLBACK_ICON) : def.icon));
             wuxc::ToolTipService::SetToolTip(btn, winrt::box_value(def.name));
 
-            if (!def.submenu.empty()) {
+            if (!def.actionArray.empty() && def.actionArray[0] == L"native:all-apps") {
+                auto weakButton = winrt::make_weak(btn);
+                btn.Click([weakButton](auto&&, auto&&) { if (auto button = weakButton.get()) ShowNativeApplications(button); });
+            } else if (!def.submenu.empty()) {
                 auto sub        = def.submenu;
                 auto rightSub   = def.rightClickSubmenu;
                 bool invertIcons = cur.invertIconsSubmenus;
