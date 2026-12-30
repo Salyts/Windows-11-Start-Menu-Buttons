@@ -145,7 +145,11 @@ Choose **All applications (native)** in the mod's Buttons → Preset field. The 
 
 ### Custom folder rules
 
-Under **Custom application folders**, specify a folder name and semicolon-separated matching rules. A plain name matches exactly; `*` and `?` are wildcards. `id:` matches the shell parsing identifier; `group:` matches a built-in category. The first matching custom folder wins. Exclusions take precedence, and custom folders can override the automatic category. Examples:
+1. Open Windhawk → this mod → **Settings**.
+2. Find **Custom application folders** and add an item. Give it a name and enter the applications or built-in group you want to collect.
+3. Save the settings and reopen the application flyout. The custom folder appears when at least one installed app matches. Edit or remove the rule at any time; it does not affect Windows shortcuts.
+
+You can organise common applications automatically and use custom folders only where needed. Specify a folder name and semicolon-separated matching rules. A plain name matches exactly; `*` and `?` are wildcards. `id:` matches the shell parsing identifier; `group:` matches a built-in category. The first matching custom folder wins. Exclusions take precedence, and custom folders can override the automatic category. Examples:
 
 | Folder | Matches |
 | --- | --- |
@@ -159,7 +163,7 @@ Exclusions and secondary shortcut hiding affect only this flyout. They never uni
 
 The mod compiles using Windhawk 1.7.3's x86-64 compiler. Run `powershell -NoProfile -ExecutionPolicy Bypass -File tests/Test-NativeMenu.ps1` to exercise 25 model assertions covering grouping, custom matching, exclusions, duplicate targets, unique row labels, search, and empty results. The script extracts the actual model functions from the source and uses a synthetic data set.
 
-Live desktop testing of the latest settings and search UI, screenshots, other Windows builds, DPI and accessibility compatibility are still pending; this is a draft contribution.
+The v0.6.0 personal build has been installed and received a positive initial desktop smoke-test report. All 25 model tests were rerun successfully after installation. Detailed settings/search interaction, screenshots, different Windows builds, DPI and accessibility compatibility still need separate validation. This contribution is submitted for maintainer review, not presented as a production-tested release.
 
 ### Credits
 * **[Salyts](https://github.com/Salyts) —** Author of Windows 11 Start Menu Buttons.
