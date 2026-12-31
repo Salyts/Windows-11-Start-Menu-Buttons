@@ -143,6 +143,10 @@ Choose **All applications (native)** in the mod's Buttons → Preset field. The 
 - Search across visible applications; search is case-insensitive. Down moves to the results and Enter from a non-empty search launches the first result.
 - Height and width, icon visibility, flat mode, duplicate visibility, secondary shortcut handling, exclusions, and custom folders are configurable in the mod settings.
 
+![Native All applications flyout showing application icons, search and automatic folders](docs/native-all-applications.png)
+
+*Example from a personal desktop running the v0.6.0 test build alongside a separately configured Start Menu Styler theme.*
+
 ### Custom folder rules
 
 1. Open Windhawk → this mod → **Settings**.
@@ -163,7 +167,7 @@ Exclusions and secondary shortcut hiding affect only this flyout. They never uni
 
 The mod compiles using Windhawk 1.7.3's x86-64 compiler. Run `powershell -NoProfile -ExecutionPolicy Bypass -File tests/Test-NativeMenu.ps1` to exercise 25 model assertions covering grouping, custom matching, exclusions, duplicate targets, unique row labels, search, and empty results. The script extracts the actual model functions from the source and uses a synthetic data set.
 
-The v0.6.0 personal build has been installed and received a positive initial desktop smoke-test report. All 25 model tests were rerun successfully after installation. Detailed settings/search interaction, screenshots, different Windows builds, DPI and accessibility compatibility still need separate validation. This contribution is submitted for maintainer review, not presented as a production-tested release.
+The v0.6.0 personal build has been installed and received a positive initial desktop smoke-test report. All 25 model tests were rerun successfully after installation. A desktop screenshot documents the initial visual smoke test. Detailed settings/search interaction, different Windows builds, DPI and accessibility compatibility still need separate validation. This contribution is submitted for maintainer review, not presented as a production-tested release.
 
 ### Credits
 * **[Salyts](https://github.com/Salyts) —** Author of Windows 11 Start Menu Buttons.
